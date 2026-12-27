@@ -1,0 +1,12 @@
+# Template: replace image and configure secrets/env vars before deployment.
+apiVersion: serving.knative.dev/v1
+kind: Service
+metadata:
+  name: krikbuzz-api
+spec:
+  template:
+    spec:
+      containers:
+        - image: REGION-docker.pkg.dev/PROJECT/REPOSITORY/krikbuzz-api:latest
+          ports:
+            - containerPort: 8000

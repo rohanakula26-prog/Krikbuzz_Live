@@ -1,0 +1,345 @@
+
+/* ========================================
+   KRIKBUZZ LIVE - UI FIXES
+======================================== */
+
+/* Country and competition buttons */
+
+.category-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 18px 0;
+}
+
+.category-tabs .btn,
+.status-tabs .btn,
+.detail-tabs .btn {
+  font-weight: 600;
+  cursor: pointer;
+  border-radius: 10px;
+  padding: 10px 16px;
+  transition: background 0.2s, color 0.2s;
+}
+
+/* Unselected buttons */
+
+.category-tabs .btn.ghost,
+.status-tabs .btn.ghost,
+.detail-tabs .btn.ghost {
+  background: #e8eef8 !important;
+  color: #172554 !important;
+  border: 1px solid #a5b4cf !important;
+}
+
+/* Selected buttons */
+
+.category-tabs .btn.primary,
+.status-tabs .btn.primary,
+.detail-tabs .btn.primary {
+  background: #2563eb !important;
+  color: #ffffff !important;
+  border: 1px solid #2563eb !important;
+}
+
+/* Hover effect */
+
+.category-tabs .btn.ghost:hover,
+.status-tabs .btn.ghost:hover,
+.detail-tabs .btn.ghost:hover {
+  background: #cbdcfb !important;
+  color: #102653 !important;
+}
+
+/* Filter row */
+
+.filter-row {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin: 18px 0;
+}
+
+.filter-row .search-box {
+  flex: 1;
+  min-width: 220px;
+}
+
+.search-box input {
+  color: #172554 !important;
+  background: #ffffff !important;
+}
+
+.search-box input::placeholder {
+  color: #64748b !important;
+  opacity: 1;
+}
+
+/* Format dropdown */
+
+.filter-row select,
+.format-select {
+  background-color: #ffffff !important;
+  color: #172554 !important;
+  border: 1px solid #94a3b8 !important;
+  border-radius: 10px;
+  padding: 12px 18px;
+  min-width: 150px;
+  font-size: 15px;
+  font-weight: 600;
+  color-scheme: light;
+  cursor: pointer;
+}
+
+/* Dropdown options */
+
+.filter-row select option,
+.format-select option {
+  background-color: #ffffff !important;
+  color: #172554 !important;
+}
+
+/* Selected dropdown option */
+
+.filter-row select option:checked {
+  background-color: #2563eb !important;
+  color: #ffffff !important;
+}
+
+/* Status tabs */
+
+.status-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 20px 0;
+}
+
+/* Match cards */
+
+.clickable-match {
+  cursor: pointer;
+  transition: transform 0.2s, box-shadow 0.2s;
+}
+
+.clickable-match:hover {
+  transform: translateY(-3px);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.15);
+}
+
+.clickable-match:focus-visible {
+  outline: 3px solid #3b82f6;
+  outline-offset: 3px;
+}
+
+/* Match details */
+
+.match-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 9999;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  background: rgba(0, 0, 0, 0.65);
+}
+
+.match-detail {
+  position: relative;
+  width: min(900px, 100%);
+  max-height: 90vh;
+  overflow-y: auto;
+  background: #ffffff;
+  color: #172033;
+  border-radius: 18px;
+  padding: 24px;
+}
+
+.detail-close {
+  position: sticky;
+  top: 0;
+  float: right;
+  z-index: 2;
+  background: #dc2626;
+  color: #ffffff;
+  border: none;
+  border-radius: 8px;
+  padding: 9px 15px;
+  cursor: pointer;
+  font-weight: 600;
+}
+
+.detail-close:hover {
+  background: #b91c1c;
+}
+
+/* Match score summary */
+
+.detail-team-scores {
+  background: #eaf2ff;
+  color: #172554;
+  border: 1px solid #bfdbfe;
+  border-radius: 12px;
+  padding: 12px 18px;
+  margin: 16px 0;
+}
+
+.detail-team-scores p {
+  font-size: 17px;
+  font-weight: 600;
+  margin: 8px 0;
+}
+
+/* Innings cards */
+
+.innings-card {
+  background: #f8fafc;
+  color: #172033;
+  border: 1px solid #cbd5e1;
+  border-radius: 14px;
+  padding: 16px;
+  margin: 18px 0;
+}
+
+.innings-card h3 {
+  color: #1d4ed8;
+  margin: 0 0 8px;
+}
+
+.innings-total {
+  color: #15803d;
+  font-size: 22px;
+  font-weight: 700;
+  margin: 8px 0 16px;
+}
+
+.innings-card h4 {
+  color: #1e293b;
+  margin: 20px 0 10px;
+}
+
+/* Scorecard tables */
+
+.score-table-wrap {
+  width: 100%;
+  overflow-x: auto;
+  border-radius: 8px;
+}
+
+.score-table {
+  width: 100%;
+  border-collapse: collapse;
+  color: #172033;
+  background: #ffffff;
+  font-size: 14px;
+}
+
+.score-table th {
+  background: #1e40af;
+  color: #ffffff;
+  text-align: center;
+  padding: 12px 8px;
+}
+
+.score-table td {
+  padding: 10px 8px;
+  text-align: center;
+  border-bottom: 1px solid #e2e8f0;
+  color: #172033;
+}
+
+.score-table th:first-child,
+.score-table td:first-child {
+  text-align: left;
+  min-width: 140px;
+}
+
+.score-table tbody tr:nth-child(even) {
+  background: #eff6ff;
+}
+
+.score-table tbody tr:hover {
+  background: #dbeafe;
+}
+
+.dismissal {
+  display: block;
+  color: #64748b;
+  font-size: 12px;
+  margin-top: 4px;
+}
+
+/* Squads */
+
+.squad-team {
+  margin: 16px 0;
+  padding: 14px;
+  border: 1px solid #cbd5e1;
+  border-radius: 12px;
+  background: #f8fafc;
+  color: #172033;
+}
+
+.player-chip {
+  display: inline-block;
+  background: #dbeafe;
+  color: #1e3a8a;
+  border-radius: 20px;
+  padding: 7px 12px;
+  margin: 4px;
+  font-size: 14px;
+}
+
+/* Notice */
+
+.notice {
+  background: #fff7ed;
+  color: #9a3412;
+  border: 1px solid #fdba74;
+  border-radius: 10px;
+  padding: 12px;
+}
+
+/* Mobile */
+
+@media (max-width: 600px) {
+  .category-tabs .btn,
+  .status-tabs .btn {
+    font-size: 13px;
+    padding: 9px 12px;
+  }
+
+  .filter-row {
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .filter-row .search-box {
+    width: 100%;
+    min-width: 0;
+  }
+
+  .format-select {
+    width: 100%;
+  }
+
+  .match-detail {
+    padding: 14px;
+    max-height: 94vh;
+  }
+
+  .innings-card {
+    padding: 10px;
+  }
+
+  .score-table {
+    font-size: 12px;
+  }
+
+  .score-table th,
+  .score-table td {
+    padding: 8px 6px;
+  }
+}

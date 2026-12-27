@@ -1,0 +1,844 @@
+
+from dotenv import load_dotenv
+load_dotenv()
+
+from fastapi import (
+    FastAPI,
+    HTTPException,
+    Depends,
+    Header,
+    Query
+)
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+from datetime import datetime, timezone
+import os
+import sqlite3
+import hashlib
+import hmac
+import base64
+import json
+import time
+import re
+
+from app.providers.cricket_provider import CricketProvider
+
+
+# =========================================
+# CONFIGURATION
+# =========================================
+
+DB = os.getenv("DATABASE_PATH", "./krikbuzz.db")
+
+SECRET = os.getenv(
+    "JWT_SECRET",
+    "replace-this-secret-before-deployment"
+)
+
+app = FastAPI(
+    title="KRIKBUZZ LIVE API",
+    version="5.0.0",
+    description="Real cricket data powered by CricketData.org."
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=os.getenv(
+        "CORS_ORIGINS",
+        "http://localhost:5173,http://127.0.0.1:5173"
+    ).split(","),
+    allow_credentials=True,
+    allow_methods=["*"],
+    allow_headers=["*"]
+)
+
+cricket_provider = CricketProvider()
+
+
+# =========================================
+# DATABASE
+# =========================================
+
+def db():
+    connection = sqlite3.connect(DB, timeout=20)
+    connection.row_factory = sqlite3.Row
+    connection.execute("PRAGMA journal_mode=WAL")
+    return connection
+
+
+def init():
+    connection = db()
+
+    connection.execute("""
+        CREATE TABLE IF NOT EXISTS users(
+            id INTEGER PRIMARY KEY,
+            username TEXT UNIQUE NOT NULL,
+            password TEXT NOT NULL,
+            role TEXT NOT NULL DEFAULT 'fan',
+            created TEXT NOT NULL
+        )
+    """)
+
+    connection.commit()
+    connection.close()
+
+
+init()
+
+
+def stamp():
+    return datetime.now(timezone.utc).isoformat()
+
+
+# =========================================
+# PASSWORD SECURITY
+# =========================================
+
+def phash(password, salt=None):
+    salt = salt or os.urandom(16).hex()
+
+    hashed = hashlib.pbkdf2_hmac(
+        "sha256",
+        password.encode(),
+        bytes.fromhex(salt),
+        200000
+    ).hex()
+
+    return salt + "$" + hashed
+
+
+def verify(password, stored):
+    try:
+        salt, hashed = stored.split("$", 1)
+        check = phash(password, salt).split("$", 1)[1]
+
+        return hmac.compare_digest(check, hashed)
+
+    except Exception:
+        return False
+
+
+# =========================================
+# LOGIN TOKEN FUNCTIONS
+# =========================================
+
+def token(uid, username, role):
+    data = {
+        "sub": uid,
+        "username": username,
+        "role": role,
+        "exp": int(time.time()) + 86400
+    }
+
+    raw = base64.urlsafe_b64encode(
+        json.dumps(data).encode()
+    ).decode().rstrip("=")
+
+    signature = base64.urlsafe_b64encode(
+        hmac.new(
+            SECRET.encode(),
+            raw.encode(),
+            hashlib.sha256
+        ).digest()
+    ).decode().rstrip("=")
+
+    return raw + "." + signature
+
+
+def decode(value):
+    try:
+        raw, signature = value.split(".")
+
+        expected = base64.urlsafe_b64encode(
+            hmac.new(
+                SECRET.encode(),
+                raw.encode(),
+                hashlib.sha256
+            ).digest()
+        ).decode().rstrip("=")
+
+        data = json.loads(
+            base64.urlsafe_b64decode(
+                raw + "=" * (-len(raw) % 4)
+            )
+        )
+
+        if (
+            hmac.compare_digest(signature, expected)
+            and data["exp"] > time.time()
+        ):
+            return data
+
+        return None
+
+    except Exception:
+        return None
+
+
+def user(authorization: str | None = Header(default=None)):
+    if not authorization or not authorization.startswith("Bearer "):
+        raise HTTPException(401, "Login required")
+
+    data = decode(authorization[7:])
+
+    if not data:
+        raise HTTPException(401, "Invalid or expired token")
+
+    return data
+
+
+def admin_user(current_user=Depends(user)):
+    if current_user.get("role") != "admin":
+        raise HTTPException(403, "Admin access required")
+
+    return current_user
+
+
+# =========================================
+# AUTHENTICATION
+# =========================================
+
+class Credentials(BaseModel):
+    username: str = Field(
+        min_length=3,
+        max_length=32,
+        pattern=r"^[A-Za-z0-9_]+$"
+    )
+
+    password: str = Field(
+        min_length=8,
+        max_length=128
+    )
+
+
+@app.post("/api/auth/signup")
+def signup(data: Credentials):
+    connection = db()
+
+    try:
+        result = connection.execute(
+            """
+            INSERT INTO users(username, password, created)
+            VALUES(?,?,?)
+            """,
+            (
+                data.username,
+                phash(data.password),
+                stamp()
+            )
+        )
+
+        connection.commit()
+        uid = result.lastrowid
+
+    except sqlite3.IntegrityError:
+        connection.close()
+        raise HTTPException(409, "Username already exists")
+
+    connection.close()
+
+    return {
+        "token": token(uid, data.username, "fan"),
+        "user": {
+            "id": uid,
+            "username": data.username,
+            "role": "fan"
+        }
+    }
+
+
+@app.post("/api/auth/login")
+def login(data: Credentials):
+    connection = db()
+
+    result = connection.execute(
+        "SELECT * FROM users WHERE username=?",
+        (data.username,)
+    ).fetchone()
+
+    connection.close()
+
+    if not result or not verify(data.password, result["password"]):
+        raise HTTPException(401, "Incorrect username or password")
+
+    return {
+        "token": token(
+            result["id"],
+            result["username"],
+            result["role"]
+        ),
+        "user": {
+            "id": result["id"],
+            "username": result["username"],
+            "role": result["role"]
+        }
+    }
+
+
+@app.get("/api/me")
+def me(current_user=Depends(user)):
+    return {
+        "id": current_user["sub"],
+        "username": current_user["username"],
+        "role": current_user["role"]
+    }
+
+
+# =========================================
+# HEALTH CHECK
+# =========================================
+
+@app.get("/api/health")
+def health():
+    return {
+        "status": "ok",
+        "database": "sqlite",
+        "cricket_provider": "CricketData.org",
+        "configured": cricket_provider.configured
+    }
+
+
+# =========================================
+# MATCH STATUS CLASSIFICATION
+# =========================================
+
+def classify_match(match):
+    status = str(match.get("status") or "").lower()
+    ended = match.get("matchEnded")
+    started = match.get("matchStarted")
+    if ended is True or any(w in status for w in (
+        "won by", "draw", "tied", "no result", "abandoned",
+        "cancelled", "canceled", "completed", "forfeit", "deemed",
+        "walkover", "washed out", "innings and"
+    )):
+        return "completed"
+    if any(w in status for w in ("not started", "scheduled", "upcoming", "match starts", "starts at")):
+        return "upcoming"
+    date = match.get("dateTimeGMT") or match.get("date")
+    try:
+        dt = datetime.fromisoformat(str(date).replace("Z", "+00:00"))
+        if dt.tzinfo is None:
+            dt = dt.replace(tzinfo=timezone.utc)
+        age = (datetime.now(timezone.utc) - dt).total_seconds()
+        if age < 0:
+            return "upcoming"
+        if age > 7 * 86400:
+            return "unclassified"
+    except (ValueError, TypeError):
+        age = None
+    if started is True and ended is False and age is not None:
+        return "live"
+    if started is False and age is not None and age < 86400:
+        return "upcoming"
+    return "unclassified"
+
+
+def categorize_list(matches):
+    categories = {
+        "live": [],
+        "upcoming": [],
+        "completed": [],
+        "unclassified": []
+    }
+
+    seen = set()
+
+    for match in matches:
+        match_id = match.get("id")
+
+        if match_id and match_id in seen:
+            continue
+
+        if match_id:
+            seen.add(match_id)
+
+        status = classify_match(match)
+        categories[status].append(match)
+
+    return categories
+
+
+# =========================================
+# SERIES CATEGORY CLASSIFICATION
+# =========================================
+
+CATEGORY_NAMES = {
+    "international_men": "International Men's",
+    "international_women": "International Women's",
+    "ipl": "IPL Men",
+    "wpl": "IPL Women (WPL)",
+    "domestic_men": "Domestic Men's",
+    "domestic_women": "Domestic Women's",
+    "youth_a": "Youth & A-Team"
+}
+
+
+DOMESTIC_MEN_WORDS = (
+    "ranji trophy",
+    "vijay hazare",
+    "syed mushtaq ali",
+    "duleep trophy",
+    "duleep trophy",
+    "irani cup",
+    "deodhar trophy",
+    "bcci domestic",
+    "county championship",
+    "sheffield shield",
+    "marsh one day cup",
+    "big bash league",
+    "super smash",
+    "plunket shield",
+    "csa provincial",
+    "national cricket league"
+)
+
+
+DOMESTIC_WOMEN_WORDS = (
+    "women's premier league",
+    "wpl",
+    "senior women's",
+    "women's one day",
+    "women's t20 trophy",
+    "women's t20 league",
+    "women's super league"
+)
+
+
+def classify_series(series):
+    name = str(series.get("name", "")).strip().lower()
+
+    if not name:
+        return None
+
+    # Youth and A teams are checked first.
+    if (
+        re.search(r"\bu[\s-]?19\b", name)
+        or "under-19" in name
+        or "under 19" in name
+        or re.search(r"\b[a-z ]+\s+a\s+(?:tour|series)\b", name)
+        or re.search(r"\b[a-z ]+\s+a\s+women\b", name)
+        or re.search(r"\b[a-z ]+ women\s+a\b", name)
+    ):
+        return "youth_a"
+
+    if "women" in name and ("premier league" in name or re.search(r"\bwpl\b", name)):
+        return "wpl"
+
+    # IPL
+    if (
+        "indian premier league" in name
+        or re.search(r"\bipl\b", name)
+    ):
+        return "ipl"
+
+    # Women's competitions.
+    if "women" in name or "women's" in name:
+
+        if any(word in name for word in DOMESTIC_WOMEN_WORDS):
+            return "domestic_women"
+
+        if (
+            "tour of" in name
+            or "world cup" in name
+            or "asia cup" in name
+            or "international" in name
+        ):
+            return "international_women"
+
+        # Do not guess unknown women's competitions.
+        return None
+
+    # Men's domestic competitions.
+    if any(word in name for word in DOMESTIC_MEN_WORDS):
+        return "domestic_men"
+
+    # Avoid classifying softball as standard cricket.
+    if "softball" in name:
+        return None
+
+    # International bilateral tours and major tournaments.
+    if (
+        "tour of" in name
+        or "world cup" in name
+        or "asia cup" in name
+        or "champions trophy" in name
+        or "world test championship" in name
+        or "international" in name
+    ):
+        return "international_men"
+
+    return None
+
+
+# =========================================
+# GENERAL REAL MATCHES
+# =========================================
+
+@app.get("/api/real-matches/current")
+async def real_current_matches():
+    return await cricket_provider.get_matches("currentMatches")
+
+
+@app.get("/api/real-matches/all")
+async def real_all_matches():
+    return await cricket_provider.get_matches("matches")
+
+
+@app.get("/api/real-matches/categories")
+async def categorized_matches():
+    result = await cricket_provider.get_matches("matches")
+
+    if not result.get("configured") or result.get("error"):
+        return {
+            "configured": result.get("configured", False),
+            "source": "CricketData.org",
+            "error": result.get("error"),
+            "live": [],
+            "upcoming": [],
+            "completed": [],
+            "unclassified": []
+        }
+
+    categories = categorize_list(result.get("data", []))
+
+    return {
+        "configured": True,
+        "source": "CricketData.org",
+        "total_matches": len(result.get("data", [])),
+        **categories
+    }
+
+
+# =========================================
+# SEARCH SERIES
+# =========================================
+
+@app.get("/api/real-matches/series-search")
+async def series_search(
+    search: str = Query(
+        default="India",
+        min_length=1,
+        max_length=80
+    )
+):
+    return await cricket_provider.search_series(search)
+
+
+# =========================================
+# COUNTRY + FORMAT SERIES
+# =========================================
+
+@app.get("/api/real-matches/country-series")
+async def country_series(
+    country: str = Query(min_length=2, max_length=80),
+    format: str = Query(default="ODI")
+):
+    return await cricket_provider.get_country_series(
+        country,
+        format
+    )
+
+
+# =========================================
+# SERIES INFORMATION
+# =========================================
+
+@app.get("/api/real-matches/series-info")
+async def series_info(
+    series_id: str = Query(min_length=1, max_length=120)
+):
+    return await cricket_provider.get_series_info(series_id)
+
+
+# =========================================
+# MATCHES FROM ONE SERIES
+# =========================================
+
+@app.get("/api/real-matches/series-matches")
+async def series_matches(
+    series_id: str = Query(min_length=1, max_length=120),
+    format: str | None = Query(default=None)
+):
+    result = await cricket_provider.get_series_matches(
+        series_id,
+        format
+    )
+
+    if result.get("error"):
+        return result
+
+    matches = result.get("data", [])
+    categories = categorize_list(matches)
+
+    return {
+        "configured": True,
+        "source": "CricketData.org",
+        "series": result.get("series", {}),
+        "total_matches": len(matches),
+        **categories
+    }
+
+
+# =========================================
+# COUNTRY MATCHES
+# =========================================
+
+@app.get("/api/real-matches/country-matches")
+async def country_matches(
+    country: str = Query(min_length=2, max_length=80),
+    format: str = Query(default="ODI"),
+    max_series: int = Query(default=5, ge=1, le=10)
+):
+    series_result = await cricket_provider.get_country_series(
+        country,
+        format
+    )
+
+    if series_result.get("error"):
+        return series_result
+
+    series_list = series_result.get("data", [])
+    selected_series = series_list[:max_series]
+
+    all_matches = []
+    errors = []
+
+    for series in selected_series:
+        series_id = series.get("id")
+
+        if not series_id:
+            continue
+
+        result = await cricket_provider.get_series_matches(
+            series_id,
+            format
+        )
+
+        if result.get("error"):
+            errors.append({
+                "series": series.get("name"),
+                "error": result.get("error")
+            })
+            continue
+
+        for match in result.get("data", []):
+            match["seriesName"] = series.get("name")
+            all_matches.append(match)
+
+    unique_matches = []
+    seen = set()
+
+    for match in all_matches:
+        match_id = match.get("id")
+
+        if match_id and match_id in seen:
+            continue
+
+        if match_id:
+            seen.add(match_id)
+
+        unique_matches.append(match)
+
+    categories = categorize_list(unique_matches)
+
+    return {
+        "configured": True,
+        "source": "CricketData.org",
+        "country": country,
+        "format": format,
+        "total_series_found": len(series_list),
+        "series_checked": len(selected_series),
+        "series_limit": max_series,
+        "more_series_available": len(series_list) > max_series,
+        "total_matches": len(unique_matches),
+        **categories,
+        "errors": errors
+    }
+
+
+# =========================================
+# CATEGORY SERIES SEARCH
+# =========================================
+
+@app.get("/api/real-matches/category-series")
+async def category_series(
+    category: str = Query(min_length=3, max_length=40),
+    search: str = Query(min_length=1, max_length=80),
+    format: str | None = Query(default=None)
+):
+    category = category.strip().lower()
+
+    if category not in CATEGORY_NAMES:
+        raise HTTPException(
+            400,
+            "Invalid category. Use international_men, international_women, ipl, domestic_men, domestic_women or youth_a."
+        )
+
+    result = await cricket_provider.search_series(search)
+
+    if result.get("error"):
+        return result
+
+    series_list = result.get("data", [])
+    selected = []
+
+    for series in series_list:
+        detected_category = classify_series(series)
+
+        if detected_category != category:
+            continue
+
+        if format:
+            format_name = format.strip().lower()
+
+            if format_name == "t20i":
+                format_name = "t20"
+
+            if format_name not in ("test", "odi", "t20"):
+                raise HTTPException(
+                    400,
+                    "Format must be Test, ODI or T20."
+                )
+
+            try:
+                if int(series.get(format_name, 0) or 0) <= 0:
+                    continue
+            except (TypeError, ValueError):
+                continue
+
+        selected.append({
+            **series,
+            "category": category,
+            "category_name": CATEGORY_NAMES[category]
+        })
+
+    return {
+        "configured": True,
+        "source": "CricketData.org",
+        "category": category,
+        "category_name": CATEGORY_NAMES[category],
+        "search": search,
+        "format": format,
+        "total_series_found": len(selected),
+        "data": selected,
+        "notice": "Results depend on the provider's search results and series metadata."
+    }
+
+
+# =========================================
+# CATEGORY MATCHES
+# =========================================
+
+@app.get("/api/real-matches/category-matches")
+async def category_matches(
+    category: str = Query(min_length=3, max_length=40),
+    search: str = Query(min_length=1, max_length=80),
+    format: str | None = Query(default=None),
+    max_series: int = Query(default=5, ge=1, le=10)
+):
+    category = category.strip().lower()
+
+    if category not in CATEGORY_NAMES:
+        raise HTTPException(
+            400,
+            "Invalid category."
+        )
+
+    series_result = await category_series(
+        category,
+        search,
+        format
+    )
+
+    if series_result.get("error"):
+        return series_result
+
+    series_list = series_result.get("data", [])
+    selected_series = series_list[:max_series]
+
+    all_matches = []
+    errors = []
+
+    for series in selected_series:
+        series_id = series.get("id")
+
+        if not series_id:
+            continue
+
+        result = await cricket_provider.get_series_matches(
+            series_id,
+            format
+        )
+
+        if result.get("error"):
+            errors.append({
+                "series": series.get("name"),
+                "error": result.get("error")
+            })
+            continue
+
+        for match in result.get("data", []):
+            match["seriesName"] = series.get("name")
+            match["category"] = category
+            match["categoryName"] = CATEGORY_NAMES[category]
+            all_matches.append(match)
+
+    unique_matches = []
+    seen = set()
+
+    for match in all_matches:
+        match_id = match.get("id")
+
+        if match_id and match_id in seen:
+            continue
+
+        if match_id:
+            seen.add(match_id)
+
+        unique_matches.append(match)
+
+    statuses = categorize_list(unique_matches)
+
+    return {
+        "configured": True,
+        "source": "CricketData.org",
+        "category": category,
+        "category_name": CATEGORY_NAMES[category],
+        "search": search,
+        "format": format,
+        "total_series_found": len(series_list),
+        "series_checked": len(selected_series),
+        "more_series_available": len(series_list) > max_series,
+        "total_matches": len(unique_matches),
+        **statuses,
+        "errors": errors
+    }
+
+
+# =========================================
+# COMPATIBILITY ENDPOINT
+# =========================================
+
+@app.get("/api/matches")
+async def matches():
+    result = await cricket_provider.get_matches("matches")
+    return result.get("data", [])
+
+
+# =========================================
+# ADMIN ACCESS CHECK
+# =========================================
+
+@app.get("/api/admin/check")
+def admin_check(current_user=Depends(admin_user)):
+    return {
+        "authorized": True,
+        "username": current_user["username"],
+        "role": current_user["role"]
+    }
+
+@app.get("/api/real-matches/detail/{match_id}")
+async def match_detail(match_id: str):
+    if not re.fullmatch(r"[A-Za-z0-9_-]{1,120}", match_id):
+        raise HTTPException(400, "Invalid match ID")
+    return await cricket_provider.get_match_detail(match_id)

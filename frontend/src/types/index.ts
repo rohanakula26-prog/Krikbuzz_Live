@@ -1,0 +1,2 @@
+export type Match = { id:string; name:string; status:string; team_a:string; team_b:string; score?:string; runs?:number; wickets?:number; overs?:string; is_demo?:boolean; source?:string; last_updated?:string|null };
+export type Ball = { seq:number; innings?:number; over:number; ball:number; batter:string; bowler:string; runs:number; extras?:number; extra?:string|null; wicket:boolean; commentary:string; timestamp?:string };

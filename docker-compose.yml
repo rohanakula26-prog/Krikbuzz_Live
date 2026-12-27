@@ -1,0 +1,24 @@
+services:
+  backend:
+    build: ./backend
+    environment:
+      DATABASE_PATH: /data/krikbuzz.db
+      JWT_SECRET: ${JWT_SECRET:-change-this-secret-before-deployment}
+      ADMIN_KEY: ${ADMIN_KEY:-change-this-admin-key}
+      CORS_ORIGINS: http://localhost:5173
+      SIMULATOR_INTERVAL: 3
+    ports:
+      - "8000:8000"
+    volumes:
+      - krikbuzz_data:/data
+  frontend:
+    build: ./frontend
+    environment:
+      VITE_API_URL: http://localhost:8000
+      VITE_WS_URL: ws://localhost:8000
+    ports:
+      - "5173:5173"
+    depends_on:
+      - backend
+volumes:
+  krikbuzz_data:
