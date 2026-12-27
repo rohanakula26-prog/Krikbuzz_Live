@@ -1433,7 +1433,7 @@ function LiveComments({
       const token = localStorage.getItem('krikbuzz_token');
 
       const response = await fetch(
-        `${API_BASE}/api/comments/${encodeURIComponent(matchId)}`,
+        `${API_BASE}/api/matches/${encodeURIComponent(matchId)}/chat`,
         {
           headers: token
             ? { Authorization: `Bearer ${token}` }
@@ -1494,11 +1494,11 @@ function LiveComments({
       return;
     }
 
-    setPosting(true);
+        setPosting(true);
 
     try {
       const response = await fetch(
-        `${API_BASE}/api/comments/${encodeURIComponent(matchId)}`,
+        `${API_BASE}/api/matches/${encodeURIComponent(matchId)}/chat`,
         {
           method: 'POST',
           headers: {
