@@ -107,6 +107,56 @@ def init():
     columns = {row[1] for row in connection.execute("PRAGMA table_info(users)").fetchall()}
     if "email" not in columns: connection.execute("ALTER TABLE users ADD COLUMN email TEXT")
     if "name" not in columns: connection.execute("ALTER TABLE users ADD COLUMN name TEXT")
+
+    # Create admin account from Render environment variables
+    admin_username = os.getenv("ADMIN_USERNAME", "").strip()
+    admin_email = os.getenv("ADMIN_EMAIL", "").strip().lower()
+    admin_password = os.getenv("ADMIN_PASSWORD", "")
+
+    if any([admin_username, admin_email, admin_password]):
+        if not all([admin_username, admin_email, admin_password]):
+            raise RuntimeError("Set all three ADMIN environment variables.")
+
+        if not re.fullmatch(r"[A-Za-z0-9_]{3,32}", admin_username):
+            raise RuntimeError("Invalid ADMIN_USERNAME.")
+
+        if len(admin_password) < 12:
+            raise RuntimeError("ADMIN_PASSWORD must be at least 12 characters.")
+
+        salt = os.urandom(16).hex()
+        hashed = hashlib.pbkdf2_hmac(
+            "sha256",
+            admin_password.encode(),
+            bytes.fromhex(salt),
+            200000
+        ).hex()
+        admin_hash = salt + "$" + hashed
+
+        matches = connection.execute(
+            "SELECT id FROM users WHERE username=? OR lower(email)=?",
+            (admin_username, admin_email)
+        ).fetchall()
+
+        if len(matches) > 1:
+            raise RuntimeError("Admin username and email match different accounts.")
+
+        if matches:
+            connection.execute(
+                """UPDATE users SET username=?, password=?, role='admin',
+                   email=?, name=? WHERE id=?""",
+                (admin_username, admin_hash, admin_email,
+                 admin_username, matches[0]["id"])
+            )
+        else:
+            connection.execute(
+                """INSERT INTO users
+                   (username, password, role, created, email, name)
+                   VALUES (?, ?, 'admin', ?, ?, ?)""",
+                (admin_username, admin_hash,
+                 datetime.now(timezone.utc).isoformat(),
+                 admin_email, admin_username)
+            )
+
     configured_admin_email = os.getenv("ADMIN_EMAIL", "").strip().lower()
     if configured_admin_email:
         connection.execute("UPDATE users SET email=? WHERE role='admin' AND (email IS NULL OR email='') AND id=(SELECT MIN(id) FROM users WHERE role='admin')", (configured_admin_email,))
